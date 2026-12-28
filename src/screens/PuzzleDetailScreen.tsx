@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   Alert,
+  Image,
   Modal,
   ScrollView,
   StyleSheet,
@@ -16,10 +17,12 @@ import { CameraCaptureModal } from '../components/CameraCaptureModal';
 import { GroupSettingsModal } from '../components/GroupSettingsModal';
 import { PieceCard } from '../components/PieceCard';
 import { PieceDetailModal } from '../components/PieceDetailModal';
+import { TableMapSpotlightModal } from '../components/TableMapSpotlightModal';
+import { TableScanModal } from '../components/TableScanModal';
 import { PieceGroup, PuzzlePiece } from '../types/puzzle';
 import { theme } from '../theme';
 
-type FilterTab = 'grouped' | 'all' | 'edges' | 'unassigned';
+type FilterTab = 'grouped' | 'all' | 'tables' | 'edges' | 'unassigned';
 
 interface PuzzleDetailScreenProps {
   puzzleId: string;
@@ -33,6 +36,7 @@ export const PuzzleDetailScreen: React.FC<PuzzleDetailScreenProps> = ({
   const {
     projects,
     addPieceFromPhoto,
+    addPiecesFromTableScan,
     updatePiece,
     deletePiece,
     runAutoGroup,
@@ -45,9 +49,11 @@ export const PuzzleDetailScreen: React.FC<PuzzleDetailScreenProps> = ({
   const project = projects.find((p) => p.id === puzzleId);
 
   const [activeTab, setActiveTab] = useState<FilterTab>('grouped');
+  const [tableScanVisible, setTableScanVisible] = useState(false);
   const [cameraVisible, setCameraVisible] = useState(false);
   const [settingsVisible, setSettingsVisible] = useState(false);
   const [selectedPieceId, setSelectedPieceId] = useState<string | null>(null);
+  const [spotlightGroupId, setSpotlightGroupId] = useState<string | null>(null);
   const [collapsedGroupIds, setCollapsedGroupIds] = useState<Record<string, boolean>>({});
   const [renamingGroup, setRenamingGroup] = useState<PieceGroup | null>(null);
   const [renameText, setRenameText] = useState('');
@@ -55,6 +61,11 @@ export const PuzzleDetailScreen: React.FC<PuzzleDetailScreenProps> = ({
   const selectedPiece = useMemo(
     () => project?.pieces.find((p) => p.id === selectedPieceId) ?? null,
     [project, selectedPieceId]
+  );
+
+  const spotlightGroup = useMemo(
+    () => project?.groups.find((g) => g.id === spotlightGroupId) ?? null,
+    [project, spotlightGroupId]
   );
 
   if (!project) {
@@ -70,6 +81,7 @@ export const PuzzleDetailScreen: React.FC<PuzzleDetailScreenProps> = ({
     );
   }
 
+  const tablePhotos = project.tablePhotos ?? [];
   const unassignedPieces = project.pieces.filter((p) => !p.groupId);
   const edgeAndCornerPieces = project.pieces.filter(
     (p) => p.shapeTag === 'edge' || p.shapeTag === 'corner'
@@ -132,6 +144,7 @@ export const PuzzleDetailScreen: React.FC<PuzzleDetailScreenProps> = ({
           </Text>
           <Text style={styles.subtitle}>
             {project.pieces.length} pieces • {project.groups.length} groups
+            {tablePhotos.length > 0 ? ` • ${tablePhotos.length} tables` : ''}
           </Text>
         </View>
         <TouchableOpacity
@@ -146,10 +159,18 @@ export const PuzzleDetailScreen: React.FC<PuzzleDetailScreenProps> = ({
       <View style={styles.actionRow}>
         <TouchableOpacity
           style={styles.cameraCta}
+          onPress={() => setTableScanVisible(true)}
+        >
+          <Ionicons name="scan-outline" size={18} color="#FFFFFF" />
+          <Text style={styles.cameraCtaText}>Scan Table</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={styles.singlePieceBtn}
           onPress={() => setCameraVisible(true)}
         >
-          <Ionicons name="camera" size={18} color="#FFFFFF" />
-          <Text style={styles.cameraCtaText}>Take Photos</Text>
+          <Ionicons name="camera-outline" size={17} color={theme.colors.text} />
+          <Text style={styles.singlePieceText}>1 Piece</Text>
         </TouchableOpacity>
 
         <TouchableOpacity
@@ -160,17 +181,23 @@ export const PuzzleDetailScreen: React.FC<PuzzleDetailScreenProps> = ({
           onPress={() => runAutoGroup(project.id)}
           disabled={project.pieces.length === 0}
         >
-          <Ionicons name="sparkles" size={17} color={theme.colors.primary} />
-          <Text style={styles.autoGroupText}>Auto-Group</Text>
+          <Ionicons name="sparkles" size={16} color={theme.colors.primary} />
+          <Text style={styles.autoGroupText}>Group</Text>
         </TouchableOpacity>
       </View>
 
       {/* Filter Chips */}
-      <View style={styles.tabRow}>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.tabRow}
+        style={styles.tabScroll}
+      >
         {(
           [
             { key: 'grouped', label: `Groups (${project.groups.length})` },
             { key: 'all', label: `All (${project.pieces.length})` },
+            { key: 'tables', label: `Tables (${tablePhotos.length})` },
             { key: 'edges', label: `Edges (${edgeAndCornerPieces.length})` },
             { key: 'unassigned', label: `Unsorted (${unassignedPieces.length})` },
           ] as Array<{ key: FilterTab; label: string }>
@@ -188,7 +215,7 @@ export const PuzzleDetailScreen: React.FC<PuzzleDetailScreenProps> = ({
             </TouchableOpacity>
           );
         })}
-      </View>
+      </ScrollView>
 
       {/* Main Content */}
       <ScrollView
@@ -200,8 +227,8 @@ export const PuzzleDetailScreen: React.FC<PuzzleDetailScreenProps> = ({
             <Ionicons name="camera-outline" size={44} color={theme.colors.textMuted} />
             <Text style={styles.emptyTitle}>No pieces photographed yet</Text>
             <Text style={styles.emptyBody}>
-              Tap &ldquo;Take Photos&rdquo; to snap your puzzle pieces or import
-              photos from your Android gallery.
+              Tap &ldquo;Scan Table&rdquo; to photograph multiple pieces across your
+              table at once, or &ldquo;1 Piece&rdquo; for individual close-up shots.
             </Text>
           </View>
         ) : activeTab === 'grouped' ? (
@@ -217,6 +244,7 @@ export const PuzzleDetailScreen: React.FC<PuzzleDetailScreenProps> = ({
 
             {project.groups.map((group) => {
               const members = project.pieces.filter((p) => p.groupId === group.id);
+              const hasTableLocations = members.some((p) => !!p.tableLocation);
               const collapsed = !!collapsedGroupIds[group.id];
               return (
                 <View key={group.id} style={styles.groupCard}>
@@ -240,6 +268,19 @@ export const PuzzleDetailScreen: React.FC<PuzzleDetailScreenProps> = ({
                         {group.isPinned ? ' • Pinned' : ''}
                       </Text>
                     </View>
+
+                    {hasTableLocations && (
+                      <TouchableOpacity
+                        style={styles.groupIconBtn}
+                        onPress={() => setSpotlightGroupId(group.id)}
+                      >
+                        <Ionicons
+                          name="map-outline"
+                          size={18}
+                          color={theme.colors.primary}
+                        />
+                      </TouchableOpacity>
+                    )}
 
                     <TouchableOpacity
                       style={styles.groupIconBtn}
@@ -313,6 +354,47 @@ export const PuzzleDetailScreen: React.FC<PuzzleDetailScreenProps> = ({
           </>
         ) : activeTab === 'all' ? (
           renderPieceGrid(project.pieces)
+        ) : activeTab === 'tables' ? (
+          tablePhotos.length > 0 ? (
+            tablePhotos.map((tp) => {
+              const tablePieces = project.pieces.filter(
+                (p) => p.tableLocation?.tablePhotoId === tp.id
+              );
+              return (
+                <View key={tp.id} style={styles.groupCard}>
+                  <View style={styles.groupHeader}>
+                    <Ionicons
+                      name="grid-outline"
+                      size={20}
+                      color={theme.colors.primary}
+                    />
+                    <View style={styles.groupTitleWrap}>
+                      <Text style={styles.groupName}>{tp.label}</Text>
+                      <Text style={styles.groupCount}>
+                        {tablePieces.length}{' '}
+                        {tablePieces.length === 1 ? 'piece' : 'pieces'} extracted
+                      </Text>
+                    </View>
+                  </View>
+                  <Image
+                    source={{ uri: tp.photoUri }}
+                    style={styles.tablePhotoThumb}
+                    resizeMode="cover"
+                  />
+                  {tablePieces.length > 0 && renderPieceGrid(tablePieces)}
+                </View>
+              );
+            })
+          ) : (
+            <View style={styles.emptyBox}>
+              <Ionicons name="scan-outline" size={40} color={theme.colors.textMuted} />
+              <Text style={styles.emptyTitle}>No table photos yet</Text>
+              <Text style={styles.emptyBody}>
+                Use &ldquo;Scan Table&rdquo; to capture wide shots of your puzzle
+                table and auto-detect all pieces at once.
+              </Text>
+            </View>
+          )
         ) : activeTab === 'edges' ? (
           edgeAndCornerPieces.length > 0 ? (
             renderPieceGrid(edgeAndCornerPieces)
@@ -335,6 +417,15 @@ export const PuzzleDetailScreen: React.FC<PuzzleDetailScreenProps> = ({
       </ScrollView>
 
       {/* Modals */}
+      <TableScanModal
+        visible={tableScanVisible}
+        existingTableCount={tablePhotos.length}
+        onClose={() => setTableScanVisible(false)}
+        onSaveTableScan={(uri, w, h, pieces, opts) =>
+          addPiecesFromTableScan(project.id, uri, w, h, pieces, opts)
+        }
+      />
+
       <CameraCaptureModal
         visible={cameraVisible}
         onClose={() => setCameraVisible(false)}
@@ -349,6 +440,23 @@ export const PuzzleDetailScreen: React.FC<PuzzleDetailScreenProps> = ({
         onClose={() => setSelectedPieceId(null)}
         onUpdate={(pieceId, updates) => updatePiece(project.id, pieceId, updates)}
         onDelete={(pieceId) => deletePiece(project.id, pieceId)}
+      />
+
+      <TableMapSpotlightModal
+        visible={!!spotlightGroup}
+        group={spotlightGroup}
+        pieces={
+          spotlightGroup
+            ? project.pieces.filter((p) => p.groupId === spotlightGroup.id)
+            : []
+        }
+        onClose={() => setSpotlightGroupId(null)}
+        onTogglePickedUp={(pieceId) => {
+          const target = project.pieces.find((p) => p.id === pieceId);
+          if (target) {
+            updatePiece(project.id, pieceId, { pickedUp: !target.pickedUp });
+          }
+        }}
       />
 
       <GroupSettingsModal
@@ -457,11 +565,11 @@ const styles = StyleSheet.create({
     marginBottom: 12,
   },
   cameraCta: {
-    flex: 1.3,
+    flex: 1.4,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
+    gap: 7,
     backgroundColor: theme.colors.primary,
     paddingVertical: 12,
     borderRadius: 14,
@@ -471,12 +579,29 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     fontSize: 14,
   },
-  autoGroupBtn: {
+  singlePieceBtn: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
+    backgroundColor: theme.colors.surface,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    paddingVertical: 12,
+    borderRadius: 14,
+  },
+  singlePieceText: {
+    color: theme.colors.text,
+    fontWeight: '700',
+    fontSize: 13,
+  },
+  autoGroupBtn: {
+    flex: 0.9,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
     backgroundColor: theme.colors.primarySoft,
     borderWidth: 1,
     borderColor: '#BFDBFE',
@@ -489,13 +614,22 @@ const styles = StyleSheet.create({
   autoGroupText: {
     color: theme.colors.primary,
     fontWeight: '700',
-    fontSize: 14,
+    fontSize: 13,
+  },
+  tabScroll: {
+    flexGrow: 0,
+    marginBottom: 10,
   },
   tabRow: {
     flexDirection: 'row',
     paddingHorizontal: 16,
     gap: 8,
-    marginBottom: 10,
+  },
+  tablePhotoThumb: {
+    width: '100%',
+    height: 150,
+    borderRadius: 12,
+    backgroundColor: theme.colors.surfaceMuted,
   },
   tabChip: {
     paddingHorizontal: 12,

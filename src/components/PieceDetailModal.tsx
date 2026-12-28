@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Alert,
   Image,
+  LayoutChangeEvent,
   Modal,
   ScrollView,
   StyleSheet,
@@ -39,12 +40,31 @@ export const PieceDetailModal: React.FC<PieceDetailModalProps> = ({
   onDelete,
 }) => {
   const [note, setNote] = useState('');
+  const [mapContainerWidth, setMapContainerWidth] = useState(0);
 
   useEffect(() => {
     setNote(piece?.note ?? '');
   }, [piece]);
 
+  const tableMapSize = useMemo(() => {
+    if (!piece?.tableLocation || mapContainerWidth <= 0) {
+      return { width: 0, height: 0 };
+    }
+    const aspect =
+      piece.tableLocation.tableWidth / Math.max(1, piece.tableLocation.tableHeight);
+    const maxHeight = 220;
+    const rawHeight = mapContainerWidth / aspect;
+    if (rawHeight > maxHeight) {
+      return { width: maxHeight * aspect, height: maxHeight };
+    }
+    return { width: mapContainerWidth, height: rawHeight };
+  }, [piece?.tableLocation, mapContainerWidth]);
+
   if (!piece) return null;
+
+  const handleMapLayout = (e: LayoutChangeEvent) => {
+    setMapContainerWidth(e.nativeEvent.layout.width);
+  };
 
   const handleSaveNote = () => {
     onUpdate(piece.id, { note: note.trim() || undefined });
@@ -115,6 +135,56 @@ export const PieceDetailModal: React.FC<PieceDetailModalProps> = ({
                 </Text>
               </View>
             </View>
+
+            {piece.tableLocation && (
+              <View style={styles.tableLocationCard}>
+                <View style={styles.tableLocationHeader}>
+                  <Ionicons name="location" size={16} color={theme.colors.primary} />
+                  <Text style={styles.tableLocationTitle}>
+                    Location on Table
+                    {piece.tableLocation.tableLabel
+                      ? ` • ${piece.tableLocation.tableLabel}`
+                      : ''}
+                  </Text>
+                </View>
+
+                <View style={styles.tableMapOuter} onLayout={handleMapLayout}>
+                  {tableMapSize.width > 0 && tableMapSize.height > 0 && (
+                    <View
+                      style={[
+                        styles.tableMapStage,
+                        { width: tableMapSize.width, height: tableMapSize.height },
+                      ]}
+                    >
+                      <Image
+                        source={{ uri: piece.tableLocation.tablePhotoUri }}
+                        style={styles.tableMapImg}
+                        resizeMode="stretch"
+                      />
+                      <View
+                        style={[
+                          styles.tableHighlightBox,
+                          {
+                            left:
+                              piece.tableLocation.boundingBox.x * tableMapSize.width - 3,
+                            top:
+                              piece.tableLocation.boundingBox.y * tableMapSize.height - 3,
+                            width: Math.max(
+                              16,
+                              piece.tableLocation.boundingBox.width * tableMapSize.width + 6
+                            ),
+                            height: Math.max(
+                              16,
+                              piece.tableLocation.boundingBox.height * tableMapSize.height + 6
+                            ),
+                          },
+                        ]}
+                      />
+                    </View>
+                  )}
+                </View>
+              </View>
+            )}
 
             <Text style={styles.sectionLabel}>Piece Type</Text>
             <View style={styles.pillRow}>
@@ -269,6 +339,47 @@ const styles = StyleSheet.create({
   statText: {
     fontSize: 12,
     color: theme.colors.textMuted,
+  },
+  tableLocationCard: {
+    backgroundColor: theme.colors.surfaceMuted,
+    borderRadius: 14,
+    padding: 12,
+    gap: 8,
+  },
+  tableLocationHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  tableLocationTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: theme.colors.text,
+  },
+  tableMapOuter: {
+    width: '100%',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#0F172A',
+    borderRadius: 10,
+    overflow: 'hidden',
+  },
+  tableMapStage: {
+    position: 'relative',
+  },
+  tableMapImg: {
+    width: '100%',
+    height: '100%',
+  },
+  tableHighlightBox: {
+    position: 'absolute',
+    borderWidth: 2.5,
+    borderColor: '#FACC15',
+    backgroundColor: 'rgba(250, 204, 21, 0.22)',
+    borderRadius: 6,
+    shadowColor: '#000',
+    shadowOpacity: 0.6,
+    shadowRadius: 4,
   },
   sectionLabel: {
     fontSize: 13,

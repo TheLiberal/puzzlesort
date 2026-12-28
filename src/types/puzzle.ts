@@ -20,15 +20,51 @@ export interface LabColor {
   b: number; // ~ -128..127
 }
 
+export interface OKLabColor {
+  L: number; // 0..1
+  a: number; // ~ -0.4..0.4
+  b: number; // ~ -0.4..0.4
+}
+
 export interface ColorProfile {
   dominantHex: string;
   dominantRgb: RGB;
   dominantHsl: HSL;
   dominantLab: LabColor;
+  dominantOklab?: OKLabColor;
   secondaryHex: string;
   averageBrightness: number; // 0..100
   colorVariance: number; // 0..100 (higher = more patterned/multicolor)
+  textureEnergy?: number; // 0..100 (local gradient energy; separates sky vs rippled water)
+  isMultiColor?: boolean; // true when 2-means OKLab finds two distinct interior color regions
   colorFamily: string; // e.g., "Sky Blue", "Forest Green", "Warm Red"
+}
+
+export interface NormalizedRect {
+  x: number; // 0..1 left
+  y: number; // 0..1 top
+  width: number; // 0..1
+  height: number; // 0..1
+}
+
+export interface TablePhoto {
+  id: string;
+  puzzleId: string;
+  photoUri: string;
+  label: string;
+  width: number;
+  height: number;
+  createdAt: number;
+  detectedPieceCount: number;
+}
+
+export interface PieceTableLocation {
+  tablePhotoId: string;
+  tablePhotoUri: string;
+  boundingBox: NormalizedRect;
+  tableWidth: number;
+  tableHeight: number;
+  tableLabel?: string;
 }
 
 export interface PuzzlePiece {
@@ -40,6 +76,8 @@ export interface PuzzlePiece {
   colorProfile: ColorProfile;
   groupId: string | null;
   note?: string;
+  pickedUp?: boolean;
+  tableLocation?: PieceTableLocation;
 }
 
 export interface PieceGroup {
@@ -68,4 +106,5 @@ export interface PuzzleProject {
   groupingOptions: GroupingOptions;
   pieces: PuzzlePiece[];
   groups: PieceGroup[];
+  tablePhotos?: TablePhoto[];
 }

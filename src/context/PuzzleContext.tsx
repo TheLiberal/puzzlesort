@@ -1,10 +1,13 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import {
+  ColorProfile,
   GroupingOptions,
+  NormalizedRect,
   PieceGroup,
   PieceShapeTag,
   PuzzlePiece,
   PuzzleProject,
+  TablePhoto,
 } from '../types/puzzle';
 import {
   createSamplePuzzleProject,
@@ -12,12 +15,24 @@ import {
   loadPuzzleProjects,
   savePuzzleProjects,
 } from '../storage/puzzleStorage';
-import { findBestGroupForPiece, groupPuzzlePieces } from '../utils/grouping';
 import {
+  assignPiecesOnline,
+  findBestGroupForPiece,
+  groupPuzzlePieces,
+} from '../utils/grouping';
+import {
+  cropAndPersistPieceFromTable,
   deletePersistedPhoto,
   extractColorProfileFromPhoto,
   persistPhotoUri,
 } from '../utils/photoProcessor';
+
+export interface TableScanPieceInput {
+  boundingBox: NormalizedRect;
+  cropBox: NormalizedRect;
+  colorProfile: ColorProfile;
+  shapeTag?: PieceShapeTag;
+}
 
 interface PuzzleContextValue {
   projects: PuzzleProject[];
@@ -30,10 +45,21 @@ interface PuzzleContextValue {
     sourcePhotoUri: string,
     shapeTag?: PieceShapeTag
   ) => Promise<PuzzlePiece | null>;
+  addPiecesFromTableScan: (
+    puzzleId: string,
+    sourceTablePhotoUri: string,
+    originalWidth: number,
+    originalHeight: number,
+    detectedPieces: TableScanPieceInput[],
+    options?: {
+      tableLabel?: string;
+      onProgress?: (completed: number, total: number) => void;
+    }
+  ) => Promise<{ tablePhoto: TablePhoto; pieces: PuzzlePiece[] } | null>;
   updatePiece: (
     puzzleId: string,
     pieceId: string,
-    updates: Partial<Pick<PuzzlePiece, 'shapeTag' | 'groupId' | 'note'>>
+    updates: Partial<Pick<PuzzlePiece, 'shapeTag' | 'groupId' | 'note' | 'pickedUp'>>
   ) => void;
   deletePiece: (puzzleId: string, pieceId: string) => void;
   runAutoGroup: (puzzleId: string, optionsOverride?: GroupingOptions) => void;
@@ -111,6 +137,7 @@ export const PuzzleProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         if (target) {
           if (target.coverPhotoUri) deletePersistedPhoto(target.coverPhotoUri);
           target.pieces.forEach((piece) => deletePersistedPhoto(piece.photoUri));
+          target.tablePhotos?.forEach((tp) => deletePersistedPhoto(tp.photoUri));
         }
         return prev.filter((p) => p.id !== puzzleId);
       });
@@ -194,11 +221,123 @@ export const PuzzleProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [commitProjects]
   );
 
+  const addPiecesFromTableScan = useCallback(
+    async (
+      puzzleId: string,
+      sourceTablePhotoUri: string,
+      originalWidth: number,
+      originalHeight: number,
+      detectedPieces: TableScanPieceInput[],
+      options?: {
+        tableLabel?: string;
+        onProgress?: (completed: number, total: number) => void;
+      }
+    ): Promise<{ tablePhoto: TablePhoto; pieces: PuzzlePiece[] } | null> => {
+      if (detectedPieces.length === 0) return null;
+
+      const persistedTableUri = await persistPhotoUri(sourceTablePhotoUri, 'table');
+      const tablePhotoId = makeId('tbl');
+      const now = Date.now();
+
+      const croppedUris: string[] = [];
+      for (let i = 0; i < detectedPieces.length; i++) {
+        const uri = await cropAndPersistPieceFromTable(
+          persistedTableUri,
+          originalWidth,
+          originalHeight,
+          detectedPieces[i].cropBox
+        );
+        croppedUris.push(uri);
+        options?.onProgress?.(i + 1, detectedPieces.length);
+      }
+
+      let createdResult: { tablePhoto: TablePhoto; pieces: PuzzlePiece[] } | null = null;
+
+      commitProjects((prev) =>
+        prev.map((project) => {
+          if (project.id !== puzzleId) return project;
+
+          const existingTables = project.tablePhotos ?? [];
+          const label =
+            options?.tableLabel?.trim() ||
+            `Table Photo ${existingTables.length + 1}`;
+
+          const tablePhoto: TablePhoto = {
+            id: tablePhotoId,
+            puzzleId,
+            photoUri: persistedTableUri,
+            label,
+            width: originalWidth,
+            height: originalHeight,
+            createdAt: now,
+            detectedPieceCount: detectedPieces.length,
+          };
+
+          const newPieces: PuzzlePiece[] = detectedPieces.map((item, idx) => ({
+            id: makeId('pc'),
+            puzzleId,
+            photoUri: croppedUris[idx],
+            createdAt: now + idx,
+            shapeTag: item.shapeTag ?? 'interior',
+            colorProfile: item.colorProfile,
+            groupId: null,
+            tableLocation: {
+              tablePhotoId,
+              tablePhotoUri: persistedTableUri,
+              boundingBox: item.boundingBox,
+              tableWidth: originalWidth,
+              tableHeight: originalHeight,
+              tableLabel: label,
+            },
+          }));
+
+          createdResult = { tablePhoto, pieces: newPieces };
+
+          // Stable online incremental assignment (R47): if groups already exist,
+          // anchor them so scanning a second section of the table doesn't reshuffle trays!
+          if (project.groups.length > 0) {
+            const assignedNew = assignPiecesOnline(
+              newPieces,
+              project.groups,
+              project.pieces,
+              project.groupingOptions.separateEdges
+            );
+            return {
+              ...project,
+              tablePhotos: [tablePhoto, ...existingTables],
+              pieces: [...assignedNew, ...project.pieces],
+              updatedAt: now,
+            };
+          }
+
+          const accumulatedPieces = [...newPieces, ...project.pieces];
+          const grouped = groupPuzzlePieces(
+            puzzleId,
+            accumulatedPieces,
+            project.groups,
+            project.groupingOptions
+          );
+
+          return {
+            ...project,
+            tablePhotos: [tablePhoto, ...existingTables],
+            pieces: grouped.pieces,
+            groups: grouped.groups,
+            updatedAt: now,
+          };
+        })
+      );
+
+      return createdResult;
+    },
+    [commitProjects]
+  );
+
   const updatePiece = useCallback(
     (
       puzzleId: string,
       pieceId: string,
-      updates: Partial<Pick<PuzzlePiece, 'shapeTag' | 'groupId' | 'note'>>
+      updates: Partial<Pick<PuzzlePiece, 'shapeTag' | 'groupId' | 'note' | 'pickedUp'>>
     ) => {
       commitProjects((prev) =>
         prev.map((project) => {
@@ -355,6 +494,7 @@ export const PuzzleProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         deleteProject,
         addDemoProject,
         addPieceFromPhoto,
+        addPiecesFromTableScan,
         updatePiece,
         deletePiece,
         runAutoGroup,
